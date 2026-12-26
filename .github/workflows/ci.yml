@@ -35,13 +35,26 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.13"]
-        pillow: ["12.3.0", "13.0.0"]
-        pypdf: ["6.16.2", "6.21.4"]
+        pillow: ["12.3.0", "pinned"]
+        pypdf: ["6.16.2", "pinned"]
+        # The contract job runs the whole suite on both pins for each Python.
+        exclude:
+          - pillow: "pinned"
+            pypdf: "pinned"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils
-      - run: python -m pip install "Pillow==${{ matrix.pillow }}" "pypdf==${{ matrix.pypdf }}"
+      - name: Install the compatibility pair
+        env:
+          PILLOW: ${{ matrix.pillow }}
+          PYPDF: ${{ matrix.pypdf }}
+        run: |
+          pillow="Pillow==$PILLOW"
+          pypdf="pypdf==$PYPDF"
+          if [[ "$PILLOW" == pinned ]]; then pillow=$(grep -i '^Pillow==' requirements.txt); fi
+          if [[ "$PYPDF" == pinned ]]; then pypdf=$(grep -i '^pypdf==' requirements.txt); fi
+          python -m pip install "$pillow" "$pypdf"
       - run: python -m unittest discover -s tests -v
