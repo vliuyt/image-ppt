@@ -9,8 +9,6 @@ import math
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
-
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -40,6 +38,24 @@ def main() -> int:
         if not rows:
             raise ValueError("Manifest contains no slides")
 
+        # Reject an incomplete deck before allocating the canvas or decoding slides.
+        slides_root = (args.manifest.parent / "slides").resolve()
+        slides: list[tuple[Path, str]] = []
+        for row in rows:
+            slide_id = str(row.get("slide_id", f"line-{row['_line']}"))
+            relative = Path(str(row.get("image", "")))
+            if relative.is_absolute() or ".." in relative.parts or not relative.parts or relative.parts[0] != "slides":
+                raise ValueError(f"{slide_id} has an unsafe image path")
+            image_path = args.manifest.parent / relative
+            resolved = image_path.resolve()
+            if not resolved.is_relative_to(slides_root):
+                raise ValueError(f"{slide_id} image resolves outside slides/: {image_path}")
+            if not resolved.is_file():
+                raise FileNotFoundError(f"{slide_id} image is missing: {image_path}")
+            slides.append((resolved, f"{slide_id}  {row.get('status', 'unknown')}"))
+
+        from PIL import Image, ImageDraw, ImageFont, ImageOps
+
         thumb_height = round(args.thumb_width * 9 / 16)
         label_height = 34
         gap = 18
@@ -51,17 +67,7 @@ def main() -> int:
         draw = ImageDraw.Draw(canvas)
         font = ImageFont.load_default()
 
-        for index, row in enumerate(rows):
-            slide_id = str(row.get("slide_id", f"line-{row['_line']}"))
-            relative = Path(str(row.get("image", "")))
-            if relative.is_absolute() or ".." in relative.parts or not relative.parts or relative.parts[0] != "slides":
-                raise ValueError(f"{slide_id} has an unsafe image path")
-            image_path = args.manifest.parent / relative
-            slides_root = (args.manifest.parent / "slides").resolve()
-            if not image_path.resolve().is_relative_to(slides_root):
-                raise ValueError(f"{slide_id} image resolves outside slides/: {image_path}")
-            if not image_path.is_file():
-                raise FileNotFoundError(f"{slide_id} image is missing: {image_path}")
+        for index, (image_path, label) in enumerate(slides):
             with Image.open(image_path) as source:
                 thumb = ImageOps.fit(source.convert("RGB"), (args.thumb_width, thumb_height), method=Image.Resampling.LANCZOS)
             column = index % args.columns
@@ -70,7 +76,6 @@ def main() -> int:
             y = margin + row_number * (thumb_height + label_height + gap)
             canvas.paste(thumb, (x, y))
             draw.rectangle((x, y, x + args.thumb_width - 1, y + thumb_height - 1), outline="#5A554D", width=1)
-            label = f"{slide_id}  {row.get('status', 'unknown')}"
             draw.text((x, y + thumb_height + 9), label, fill="#282522", font=font)
 
         args.output.parent.mkdir(parents=True, exist_ok=True)

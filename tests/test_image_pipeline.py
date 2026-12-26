@@ -86,6 +86,25 @@ class ImagePipelineTests(unittest.TestCase):
         self.assertEqual(report["verification"], "verified 3 pages with pypdf")
         return output
 
+    def test_late_manifest_errors_precede_decoding_and_preserve_outputs(self):
+        # If either exporter tries decoding the first page, it will report
+        # a corrupt image instead of the actionable last-row error.
+        (self.deck / self.rows[0]["image"]).write_bytes(b"not an image")
+        self.rows[-1]["qa"]["visual"] = False
+        self.rows[-1]["image"] = "slides/missing.png"
+        self.write_rows(self.rows)
+        for script, name, expected in [
+            ("assemble_pdf.py", "deck.pdf", "P03 does not have complete QA"),
+            ("build_contact_sheet.py", "sheet.png", "P03 image is missing"),
+        ]:
+            with self.subTest(script=script):
+                output = self.deck / name
+                output.write_bytes(b"original")
+                result = self.run_script(script, output, "--overwrite")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(expected, json.loads(result.stderr)["error"])
+                self.assertEqual(output.read_bytes(), b"original")
+
     def test_contact_sheet_order_dimensions_and_labels(self):
         output = self.deck / "contact.png"
         result = self.run_script(

@@ -7,9 +7,10 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from PIL import Image
+if TYPE_CHECKING:
+    from PIL import Image
 
 
 FINAL_STATUSES = {"validated", "fallback-typeset"}
@@ -42,6 +43,8 @@ def load_manifest(path: Path) -> list[dict[str, Any]]:
 
 
 def normalized_rgb(image_path: Path, tolerance: float) -> Image.Image:
+    from PIL import Image
+
     with Image.open(image_path) as source:
         width, height = source.size
         if height <= 0 or abs((width / height) - (16 / 9)) > tolerance:
@@ -77,6 +80,9 @@ def main() -> int:
         if actual_orders != expected_orders:
             raise ValueError("Slide order must be continuous from 1")
 
+        # Check every row before decoding or retaining any full-size page.
+        slides_root = (args.manifest.parent / "slides").resolve()
+        image_paths: list[Path] = []
         for row in rows:
             slide_id = row.get("slide_id", f"P{row.get('order', 0):02d}")
             if row.get("status") not in FINAL_STATUSES:
@@ -88,11 +94,14 @@ def main() -> int:
             if relative.is_absolute() or ".." in relative.parts or not relative.parts or relative.parts[0] != "slides":
                 raise ValueError(f"{slide_id} has an unsafe image path")
             image_path = args.manifest.parent / relative
-            slides_root = (args.manifest.parent / "slides").resolve()
-            if not image_path.resolve().is_relative_to(slides_root):
+            resolved = image_path.resolve()
+            if not resolved.is_relative_to(slides_root):
                 raise ValueError(f"{slide_id} image resolves outside slides/: {image_path}")
-            if not image_path.is_file():
+            if not resolved.is_file():
                 raise FileNotFoundError(f"{slide_id} image is missing: {image_path}")
+            image_paths.append(resolved)
+
+        for image_path in image_paths:
             pages.append(normalized_rgb(image_path, args.aspect_tolerance))
 
         args.output.parent.mkdir(parents=True, exist_ok=True)
