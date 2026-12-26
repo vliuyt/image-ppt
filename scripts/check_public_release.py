@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -56,6 +57,18 @@ def load_json(path: Path, errors: list[str]) -> object | None:
         return None
 
 
+def release_text_files(root: Path) -> list[Path]:
+    files = []
+    for directory, subdirs, names in os.walk(root):
+        # Skip the object store before enumerating or sorting its contents.
+        subdirs[:] = [name for name in subdirs if name != ".git"]
+        for name in names:
+            path = Path(directory) / name
+            if path.suffix.lower() in TEXT_SUFFIXES and path.is_file():
+                files.append(path)
+    return sorted(files)
+
+
 def main() -> int:
     parse_args()
     errors: list[str] = []
@@ -98,9 +111,7 @@ def main() -> int:
         if term not in contract_text:
             fail(errors, f"Public runtime contract is missing: {term}")
 
-    for path in sorted(ROOT.rglob("*")):
-        if not path.is_file() or ".git" in path.parts or path.suffix.lower() not in TEXT_SUFFIXES:
-            continue
+    for path in release_text_files(ROOT):
         try:
             content = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
