@@ -7,13 +7,16 @@ hide blank, reordered, cropped, or incorrectly composited pages.
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 from pypdf import PdfReader
@@ -175,6 +178,20 @@ class ImagePipelineTests(unittest.TestCase):
         self.assertTrue(any("cannot be opened" in error for error in errors))
 
     def test_assembly_rejects_invalid_inputs(self):
+        # The success and overwrite tests exercise the CLI in a subprocess.
+        # Keep the input matrix on the same parser and error-reporting path.
+        def reject(name: str) -> str:
+            output = self.deck / f"{name}.pdf"
+            argv = ["assemble_pdf.py", "--manifest", str(self.manifest), "--output", str(output)]
+            stderr = io.StringIO()
+            with patch.object(sys, "argv", argv), redirect_stderr(stderr):
+                status = assemble.main()
+            self.assertEqual(status, 1)
+            self.assertFalse(output.exists())
+            report = json.loads(stderr.getvalue())
+            self.assertFalse(report["ok"])
+            return report["error"]
+
         cases = [
             ("duplicate", lambda rows: rows[1].update(order=1), "continuous"),
             ("gap", lambda rows: rows[2].update(order=4), "continuous"),
@@ -188,11 +205,7 @@ class ImagePipelineTests(unittest.TestCase):
                 rows = json.loads(json.dumps(self.rows))
                 mutate(rows)
                 self.write_rows(rows)
-                output = self.deck / f"{name}.pdf"
-                result = self.run_script("assemble_pdf.py", output)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(expected, json.loads(result.stderr)["error"])
-                self.assertFalse(output.exists())
+                self.assertIn(expected, reject(name))
         for name, content in [("corrupt", None), ("aspect", (640, 400))]:
             with self.subTest(case=name):
                 path = self.deck / "slides" / f"{name}.png"
@@ -204,9 +217,7 @@ class ImagePipelineTests(unittest.TestCase):
                 rows = json.loads(json.dumps(self.rows))
                 rows[0]["image"] = f"slides/{name}.png"
                 self.write_rows(rows)
-                result = self.run_script("assemble_pdf.py", self.deck / f"{name}.pdf")
-                self.assertNotEqual(result.returncode, 0)
-                self.assertFalse(json.loads(result.stderr)["ok"])
+                self.assertIn(f"{name}.png", reject(name))
 
     def test_page_count_verification_rejects_mismatch_and_invalid_pdf(self):
         output = self.assemble_pdf()
